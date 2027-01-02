@@ -26,6 +26,15 @@ h2{font-size:16px;margin:28px 0 12px}
 .week i{display:block;border-radius:3px;background:var(--c)}
 .week i.z{height:3px;background:var(--off)}
 .week .now{color:var(--ink);font-weight:700}
+.water{border-top:1px solid var(--line);padding-bottom:14px}
+.water .habit{border:0;padding-bottom:10px}
+.glass{position:relative;width:52px;height:76px;flex:none;border:2.5px solid var(--c);border-top-width:0;border-radius:4px 4px 16px 16px;overflow:hidden}
+.glass i{position:absolute;left:0;right:0;bottom:0;background:color-mix(in srgb,var(--c) 35%,var(--bg));transition:height .4s}
+.glass b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px}
+.pours{display:flex;gap:8px}
+.pours button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;height:54px;border-radius:14px;background:var(--soft);font-size:15px}
+.pours span{color:var(--mut);font-size:13px}
+@media (prefers-reduced-motion:reduce){.glass i{transition:none}}
 .act{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;background:var(--c);color:var(--on);border:2px solid var(--c)}
 .act.hollow{background:none;color:var(--c)}
 .tabs{position:fixed;left:0;right:0;bottom:0;display:flex;padding:6px 24px calc(env(safe-area-inset-bottom) + 6px);border-top:1px solid var(--line);background:var(--bg)}

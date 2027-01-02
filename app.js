@@ -1,11 +1,13 @@
 const $ = s => document.querySelector(s);
 const STORE = 'habitos.v1';
 const COLORS = ['azul', 'violeta', 'rojo', 'verde', 'ocre', 'rosa'];
-const UNITS = { min: 'Tiempo', pag: 'Páginas', veces: 'Veces', rep: 'Repeticiones', si: 'Lo hice o no', otra: 'Otra unidad' };
+const UNITS = { min: 'Tiempo', pag: 'Páginas', veces: 'Veces', rep: 'Repeticiones', si: 'Lo hice o no', ml: 'Líquido', otra: 'Otra unidad' };
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const DOW = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const PERIOD = { dia: 'por día', semana: 'por semana', mes: 'por mes' };
+const POURS = [['Vaso', 200], ['Botella', 250], ['Botella', 500]];
 const ICONS = {
+  agua: '<path d="M12 3.500s6.500 7 6.500 11a6.500 6.500 0 0 1-13 0c0-4 6.500-11 6.500-11z"/>',
   leer: '<path d="M12 6.5C10 5 7 4.500 3.500 4.800v13.400c3.500-.300 6.500.200 8.500 1.800 2-1.600 5-2.100 8.500-1.800V4.800C17 4.500 14 5 12 6.500zM12 6.500V20"/>',
   piano: '<rect x="3.500" y="4.500" width="17" height="15" rx="2"/><path d="M9.200 12.500v7M14.800 12.500v7M7.800 4.500v8h2.800v-8M13.400 4.500v8h2.800v-8"/>',
   gym: '<path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/>',
@@ -20,6 +22,16 @@ const ICONS = {
 const icon = (n, s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ICONS.otro}</svg>`;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
+// Agrega Agua una sola vez, también a quien ya tenía datos guardados.
+function migrate(d) {
+  if (d.waterAdded) return d;
+  if (!d.habits.some(h => h.unit === 'ml')) {
+    const t = todayKey();
+    d.habits.push({ id: 'agua', name: 'Agua', unit: 'ml', color: 'azul', icon: 'agua', start: t, goals: [{ from: t, goal: 2000, period: 'dia' }] });
+  }
+  d.waterAdded = true;
+  return d;
+}
 function seed() {
   const t = todayKey();
   const h = (id, name, unit, goal, period, color, ic) => ({ id, name, unit, color, icon: ic, start: t, goals: [{ from: t, goal, period }] });
@@ -28,7 +40,7 @@ function seed() {
   logs: {}, timer: null, lastBackup: null, reminded: t };
 }
 let db, loadError = false;
-try { db = JSON.parse(localStorage.getItem(STORE)) || seed(); } catch { db = seed(); loadError = true; }
+try { db = migrate(JSON.parse(localStorage.getItem(STORE)) || seed()); } catch { db = migrate(seed()); loadError = true; }
 function save() {
   if (loadError) return; // no pisar datos que no se pudieron leer
   try { localStorage.setItem(STORE, JSON.stringify(db)); } catch { toast('No se pudo guardar en el teléfono'); }
@@ -41,7 +53,9 @@ const logsOf = id => db.logs[id] || (db.logs[id] = {});
 const plural = (u, n, h) => u === 'pag' ? (n === 1 ? 'página' : 'páginas') : u === 'rep' ? (n === 1 ? 'repetición' : 'repeticiones')
   : u === 'veces' ? (n === 1 ? 'vez' : 'veces') : u === 'si' ? (n === 1 ? 'día' : 'días') : u === 'otra' ? (h.label || 'unidades') : 'min';
 const fmtNum = n => (Math.round(n * 10) / 10).toLocaleString('es-AR');
+const liters = n => (n / 1000).toLocaleString('es-AR', { maximumFractionDigits: 2 });
 function fmt(h, n) {
+  if (h.unit === 'ml') return n < 1000 ? `${Math.round(n)} ml` : `${liters(n)} L`;
   if (h.unit === 'min') { const m = Math.round(n); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; }
   return `${fmtNum(n)} ${esc(plural(h.unit, n, h))}`;
 }
@@ -56,12 +70,12 @@ function toast(msg, undo) {
   toastTimer = setTimeout(() => ($('#toast').innerHTML = ''), 6000);
 }
 // Suma (o reemplaza) la cantidad de un día, con deshacer.
-function record(h, day, amount, replace) {
+function record(h, day, amount, replace, msg) {
   const logs = logsOf(h.id), before = logs[day];
   const total = replace ? amount : (before || 0) + amount;
   if (total > 0) logs[day] = total; else delete logs[day];
   save();
-  toast(total > 0 ? `${h.name}: guardado` : `${h.name}: borrado`, () => { if (before) logsOf(h.id)[day] = before; else delete logsOf(h.id)[day]; });
+  toast(total > 0 ? msg || `${h.name}: guardado` : `${h.name}: borrado`, () => { if (before) logsOf(h.id)[day] = before; else delete logsOf(h.id)[day]; });
 }
 
 function weekBars(h, today) {
@@ -72,12 +86,21 @@ function weekBars(h, today) {
     return `<div class="${k === today ? 'now' : ''}"><i class="${v ? '' : 'z'}" ${v ? `style="height:${height}px"` : ''}></i>${'LMMJVSD'[i]}</div>`;
   }).join('')}</span>`;
 }
+// Fila de Agua: el vaso se llena hasta la meta y cada botón suma con un toque.
+function waterRow(h, t) {
+  const v = (db.logs[h.id] || {})[t] || 0, g = goalOn(h, t);
+  const done = sumFor(db.logs[h.id] || {}, periodDays(g.period, t)), pct = Math.min(done / g.goal, 1);
+  return `<div class="water" style="--c:var(--${h.color})"><div class="habit"><button class="info" data-a="detail" data-id="${h.id}"><span class="name">${icon(h.icon)}${esc(h.name)}</span>
+    <span class="mut" style="display:block">${summary(h, t)}</span>${weekBars(h, t)}</button>
+    <span class="glass" role="img" aria-label="${Math.round(pct * 100)}% de la meta"><i style="height:${pct * 100}%"></i><b>${Math.round(done / g.goal * 100)}%</b></span></div>
+    <div class="pours">${POURS.map(([n, ml]) => `<button data-a="pour" data-id="${h.id}" data-v="${ml}" aria-label="Sumar ${n.toLowerCase()} de ${ml} ml"><b>+ ${n}</b><span>${ml} ml</span></button>`).join('')}</div></div>`;
+}
 function summary(h, today) {
   const g = goalOn(h, today), logs = db.logs[h.id] || {};
   const done = sumFor(logs, periodDays(g.period, today));
   const when = g.period === 'semana' ? ' esta semana' : g.period === 'mes' ? ' este mes' : '';
   if (h.unit === 'si' && g.period === 'dia') return logs[today] ? '<b>Hecho</b> hoy' : 'Todavía no';
-  return `<b>${h.unit === 'min' ? fmt(h, done) : fmtNum(done)}</b> de ${fmt(h, g.goal)}${when}`;
+  return `<b>${h.unit === 'min' || h.unit === 'ml' ? fmt(h, done) : fmtNum(done)}</b> de ${fmt(h, g.goal)}${when}`;
 }
 
 const views = {
@@ -89,6 +112,7 @@ const views = {
     ${loadError ? '<div class="note"><span>No se pudieron leer los datos guardados. No se va a sobrescribir nada.</span></div>' : ''}
     ${remind ? `<div class="note"><span>Hace un mes que no guardás una copia.</span><button class="txt" data-a="settings">Guardar</button><button class="ib" data-a="dismiss" aria-label="Cerrar aviso">${icon('x', 18)}</button></div>` : ''}
     ${active().map(h => {
+      if (h.unit === 'ml') return waterRow(h, t);
       const running = db.timer && db.timer.id === h.id;
       const done = h.unit === 'si' && (db.logs[h.id] || {})[t];
       const ic = h.unit === 'min' ? 'play' : done ? 'check' : 'plus';
@@ -109,7 +133,7 @@ const views = {
       const logs = db.logs[h.id] || {}, goal = goalFor(h, days, t), total = sumFor(logs, days);
       const g = goalOn(h, t), per = h.unit === 'si' ? 1 : g.goal / (g.period === 'dia' ? 1 : g.period === 'semana' ? 7 : 30);
       const past = days[days.length - 1] < t;
-      const shown = h.unit === 'min' ? fmt(h, goal) : fmtNum(Math.round(goal));
+      const shown = h.unit === 'min' || h.unit === 'ml' ? fmt(h, goal) : fmtNum(Math.round(goal));
       return `<button class="prog" style="--c:var(--${h.color})" data-a="detail" data-id="${h.id}"><span class="top">${esc(h.name)}<b>${fmt(h, total)}</b></span>
       <span class="mut" style="display:block;text-align:right">${!goal ? 'sin meta en este período' : Math.round(goal) < 1 ? 'la meta recién empieza' : `la meta ${past ? 'era' : 'a hoy es'} ${shown}`}</span>
       <span class="spark">${days.map(k => { const v = logs[k] || 0; return v ? `<i style="height:${Math.max(5, Math.round(Math.min(v / per, 1.5) * 26))}px"></i>` : '<i class="z"></i>'; }).join('')}</span></button>`;
@@ -121,12 +145,12 @@ const views = {
     const blanks = (parse(days[0]).getDay() + 6) % 7;
     return `<div class="view full" style="--c:var(--${h.color})"><div class="bar"><button class="ib" data-a="home" aria-label="Volver">${icon('back')}</button><button class="txt" data-a="edit">Editar</button></div>
     <h1 class="name" style="font-size:30px">${icon(h.icon, 30)}${esc(h.name)}</h1><div class="mut">Meta: ${h.unit === 'si' && g.period === 'dia' ? 'todos los días' : `${fmt(h, g.goal)} ${PERIOD[g.period]}`}</div>
-    <div class="stats"><div><b>${h.unit === 'min' ? fmt(h, total) : fmtNum(total)}</b>${h.unit === 'min' ? 'en' : `${esc(plural(h.unit, 2, h))} en`} ${MONTHS[d.getMonth()]}</div>
-    ${h.unit === 'si' ? '' : `<div><b>${n}</b>días con actividad</div><div><b>${h.unit === 'min' ? fmt(h, n ? total / n : 0) : fmtNum(n ? total / n : 0)}</b>por día activo</div>`}</div>
+    <div class="stats"><div><b>${h.unit === 'min' || h.unit === 'ml' ? fmt(h, total) : fmtNum(total)}</b>${h.unit === 'min' || h.unit === 'ml' ? 'en' : `${esc(plural(h.unit, 2, h))} en`} ${MONTHS[d.getMonth()]}</div>
+    ${h.unit === 'si' ? '' : `<div><b>${n}</b>días con actividad</div><div><b>${h.unit === 'min' || h.unit === 'ml' ? fmt(h, n ? total / n : 0) : fmtNum(n ? total / n : 0)}</b>por día activo</div>`}</div>
     ${navRow(`${cap(MONTHS[d.getMonth()])} ${d.getFullYear()}`, days[days.length - 1] >= t)}
     <div class="cal">${[...'LMMJVSD'].map(x => `<span>${x}</span>`).join('')}${'<span></span>'.repeat(blanks)}${days.map(k => {
       const v = logs[k] || 0, gk = goalOn(h, k), met = v && (h.unit === 'si' || gk.period !== 'dia' || v >= gk.goal);
-      return `<button class="${met ? 'met' : v ? 'some' : k <= t ? 'none' : ''} ${k === t ? 'now' : ''}" ${k > t ? 'disabled' : ''} data-a="day" data-v="${k}" aria-label="${longDate(k)}${v ? `: ${fmt(h, v)}` : ''}">${parse(k).getDate()}${v ? `<b>${h.unit === 'si' ? '✓' : fmtNum(v)}</b>` : ''}</button>`;
+      return `<button class="${met ? 'met' : v ? 'some' : k <= t ? 'none' : ''} ${k === t ? 'now' : ''}" ${k > t ? 'disabled' : ''} data-a="day" data-v="${k}" aria-label="${longDate(k)}${v ? `: ${fmt(h, v)}` : ''}">${parse(k).getDate()}${v ? `<b>${h.unit === 'si' ? '✓' : h.unit === 'ml' ? liters(v) : fmtNum(v)}</b>` : ''}</button>`;
     }).join('')}</div><p class="mut">Tocá un día para cargar o corregir.</p>
     <button class="big spacer" data-a="load">${h.unit === 'si' ? 'Marcar hoy' : 'Cargar'}</button></div>`;
   },
@@ -146,7 +170,7 @@ const views = {
     <label class="t" for="name">Nombre</label><input class="field" id="name" value="${esc(f.name)}" placeholder="Meditar" maxlength="40" autocomplete="off">
     <label class="t">¿Cómo lo medís?</label>${f.id ? `<div class="mut">${UNITS[f.unit]}. La unidad no se cambia, para no mezclar el historial.</div>` : `<div class="chips unit">${Object.entries(UNITS).map(([u, n]) => `<button class="${f.unit === u ? 'on' : ''}" data-a="unit" data-v="${u}">${n}</button>`).join('')}</div>`}
     ${f.unit === 'otra' ? `<label class="t" for="label">Nombre de la unidad</label><input class="field" id="label" value="${esc(f.label)}" placeholder="vasos" maxlength="20">` : ''}
-    <label class="t" for="goal">Meta de referencia (${f.unit === 'min' ? 'minutos' : f.unit === 'si' ? 'días' : esc(plural(f.unit, 2, f))})</label>
+    <label class="t" for="goal">Meta de referencia (${f.unit === 'min' ? 'minutos' : f.unit === 'si' ? 'días' : f.unit === 'ml' ? 'ml' : esc(plural(f.unit, 2, f))})</label>
     <div class="row" style="margin-bottom:12px"><button class="step" data-a="gstep" data-v="-1" aria-label="Bajar meta">${icon('minus')}</button><input class="amount" style="font-size:44px" id="goal" inputmode="numeric" value="${f.goal}"><button class="step" data-a="gstep" data-v="1" aria-label="Subir meta">${icon('plus')}</button></div>
     <div class="seg">${Object.entries(PERIOD).map(([p, n]) => `<button class="${f.period === p ? 'on' : ''}" data-a="period" data-v="${p}">${cap(n)}</button>`).join('')}</div>
     ${f.id ? '<div class="mut" style="margin-top:8px">Un cambio de meta rige desde hoy.</div>' : ''}
@@ -169,7 +193,7 @@ const tabs = () => `<nav class="tabs">${[['home', 'hoy', 'today', 'Hoy'], ['prog
 
 function openSheet(h, day, mode, preset) {
   const logged = (db.logs[h.id] || {})[day] || 0;
-  const amount = preset ?? (mode === 'set' && logged ? logged : h.last || Math.max(1, Math.round(goalOn(h, day).goal / (goalOn(h, day).period === 'dia' ? 2 : 3))));
+  const amount = preset ?? (mode === 'set' && logged ? logged : h.last || (h.unit === 'ml' ? 250 : Math.max(1, Math.round(goalOn(h, day).goal / (goalOn(h, day).period === 'dia' ? 2 : 3)))));
   $('#toast').innerHTML = '';
   ui.sheet = { id: h.id, day, mode: mode === 'set' && logged ? 'set' : 'add', amount };
   renderSheet();
@@ -178,14 +202,14 @@ function renderSheet() {
   const s = ui.sheet;
   if (!s) { $('#sheet').innerHTML = ''; return; }
   const h = habit(s.id), logged = (db.logs[h.id] || {})[s.day] || 0, t = todayKey();
-  const chips = h.unit === 'min' ? [10, 20, 30, 45] : h.unit === 'rep' ? [10, 25, 50, 100] : h.unit === 'pag' ? [5, 10, 20, 30] : [1, 2, 3, 5];
-  const q = h.unit === 'si' ? '¿Lo hiciste?' : h.unit === 'min' ? '¿Cuántos minutos?' : h.id === 'leer' && h.unit === 'pag' ? '¿Cuánto leíste?' : '¿Cuánto hiciste?';
+  const chips = h.unit === 'min' ? [10, 20, 30, 45] : h.unit === 'rep' ? [10, 25, 50, 100] : h.unit === 'pag' ? [5, 10, 20, 30] : h.unit === 'ml' ? [200, 250, 500, 1000] : [1, 2, 3, 5];
+  const q = h.unit === 'si' ? '¿Lo hiciste?' : h.unit === 'min' ? '¿Cuántos minutos?' : h.unit === 'ml' ? '¿Cuánto tomaste?' : h.id === 'leer' && h.unit === 'pag' ? '¿Cuánto leíste?' : '¿Cuánto hiciste?';
   $('#sheet').innerHTML = `<div class="veil" data-a="close"></div><section class="panel" role="dialog" aria-label="${esc(h.name)}" style="--c:var(--${h.color})">
   <div class="row"><b style="font-size:20px"><span style="color:var(--c)">${esc(h.name)}.</span> ${q}</b><button class="ib" data-a="close" aria-label="Cerrar">${icon('x')}</button></div>
   <div class="row"><label class="mut" for="day">${s.day === t ? 'Hoy' : cap(longDate(s.day))}</label><input type="date" id="day" value="${s.day}" max="${t}" aria-label="Día" style="border:0;background:var(--soft);border-radius:10px;height:44px;padding:0 10px"></div>
   ${h.unit === 'si' ? `<button class="big" data-a="yes">${logged ? 'Quitar la marca' : 'Sí, marcar'}</button>` : `
   <div class="row"><button class="step" data-a="astep" data-v="-1" aria-label="Restar">${icon('minus')}</button><input class="amount" id="amount" inputmode="numeric" value="${s.amount}" aria-label="Cantidad"><button class="step" data-a="astep" data-v="1" aria-label="Sumar">${icon('plus')}</button></div>
-  <div class="mut" style="text-align:center;margin-top:-14px">${h.unit === 'min' ? 'minutos' : esc(plural(h.unit, s.amount, h))}</div>
+  <div class="mut" style="text-align:center;margin-top:-14px">${h.unit === 'min' ? 'minutos' : h.unit === 'ml' ? 'ml' : esc(plural(h.unit, s.amount, h))}</div>
   <div class="chips">${chips.map(c => `<button class="${c === s.amount ? 'on' : ''}" data-a="chip" data-v="${c}">${c}</button>`).join('')}</div>
   <div class="mut" id="preview">${preview(h, s, logged)}</div>
   ${s.mode === 'set' ? '<button class="link" data-a="erase">Borrar lo de este día</button>' : ''}
@@ -247,6 +271,7 @@ async function importData(file) {
   if (!valid(data)) return toast('Ese archivo no es una copia de Hábitos');
   const before = db, broken = loadError;
   db = { habits: data.habits, logs: data.logs, timer: null, lastBackup: data.lastBackup || null, reminded: todayKey() };
+  db.waterAdded = data.waterAdded; migrate(db);
   loadError = false; save(); go('hoy');
   toast('Copia recuperada', () => { db = before; loadError = broken; });
 }
@@ -263,13 +288,14 @@ const actions = {
     if (h.unit !== 'si') return openSheet(h, t, 'add');
     record(h, t, logsOf(h.id)[t] ? 0 : 1, true); render();
   },
+  pour: el => { const h = habit(el.dataset.id), ml = Number(el.dataset.v); record(h, todayKey(), ml, false, `${h.name}: +${ml} ml`); render(); },
   load: () => { const h = habit(ui.id); openSheet(h, todayKey(), 'add'); },
   day: el => openSheet(habit(ui.id), el.dataset.v, 'set'),
   dismiss: () => { db.reminded = todayKey(); save(); render(); },
   mode: el => { ui.mode = el.dataset.v; ui.anchor = null; render(); },
   prev: () => { moveAnchor(-1); render(); }, next: () => { moveAnchor(1); render(); },
   close: () => { ui.sheet = null; renderSheet(); },
-  astep: el => { ui.sheet.amount = Math.max(1, ui.sheet.amount + Number(el.dataset.v)); renderSheet(); },
+  astep: el => { const step = habit(ui.sheet.id).unit === 'ml' ? 50 : 1; ui.sheet.amount = Math.max(step, ui.sheet.amount + step * Number(el.dataset.v)); renderSheet(); },
   chip: el => { ui.sheet.amount = Number(el.dataset.v); renderSheet(); },
   yes: () => { const s = ui.sheet, h = habit(s.id); record(h, s.day, logsOf(h.id)[s.day] ? 0 : 1, true); ui.sheet = null; render(); },
   erase: () => { const s = ui.sheet; record(habit(s.id), s.day, 0, true); ui.sheet = null; render(); },
@@ -293,10 +319,10 @@ const actions = {
     if (m < 1) { save(); go('hoy'); return toast('Menos de un minuto, no se guardó'); }
     record(h, day, m); go('hoy');
   },
-  unit: el => { readForm(); const f = ui.form; f.unit = el.dataset.v; f.goal = { min: 10, pag: 10, veces: 1, rep: 20, si: 3, otra: 5 }[f.unit]; f.period = f.unit === 'si' ? 'semana' : 'dia'; render(); },
+  unit: el => { readForm(); const f = ui.form; f.unit = el.dataset.v; f.goal = { min: 10, pag: 10, veces: 1, rep: 20, si: 3, ml: 2000, otra: 5 }[f.unit]; f.period = f.unit === 'si' ? 'semana' : 'dia'; render(); },
   period: el => { readForm(); ui.form.period = el.dataset.v; render(); },
   color: el => { readForm(); ui.form.color = el.dataset.v; render(); },
-  gstep: el => { readForm(); ui.form.goal = Math.max(1, Number(ui.form.goal || 0) + Number(el.dataset.v)); render(); },
+  gstep: el => { readForm(); const step = ui.form.unit === 'ml' ? 250 : 1; ui.form.goal = Math.max(step, Number(ui.form.goal || 0) + step * Number(el.dataset.v)); render(); },
   submit: () => {
     readForm();
     const f = ui.form, goal = Number(f.goal), name = f.name.trim(), t = todayKey();
@@ -310,7 +336,7 @@ const actions = {
       if (cur.goal !== goal || cur.period !== f.period) h.goals = [...h.goals.filter(g => g.from < t), next];
       save(); go('detalle');
     } else {
-      db.habits.push({ id: `h${Date.now().toString(36)}`, name, unit: f.unit, label: f.label.trim(), color: f.color, icon: 'otro', start: t, goals: [next] });
+      db.habits.push({ id: `h${Date.now().toString(36)}`, name, unit: f.unit, label: f.label.trim(), color: f.color, icon: f.unit === 'ml' ? 'agua' : 'otro', start: t, goals: [next] });
       save(); go('hoy');
     }
   },
